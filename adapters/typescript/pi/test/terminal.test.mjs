@@ -673,3 +673,62 @@ test("with keep_state, the SDK session's conversation is kept where the terminal
     await rm(home, { recursive: true, force: true });
   }
 });
+
+/** Run `action` while recording what the adapter writes to stderr. */
+async function capturingStderr(action) {
+  const written = [];
+  const write = process.stderr.write;
+  process.stderr.write = (chunk, ...rest) => {
+    written.push(String(chunk));
+    return write.call(process.stderr, chunk, ...rest);
+  };
+  try {
+    return { result: await action(), stderr: written.join("") };
+  } finally {
+    process.stderr.write = write;
+  }
+}
+
+/** A Relay factory whose runtime carries `sinks` as its ATOF sinks. */
+function relayWithAtofSinks(workspace, sinks) {
+  return {
+    async start() {
+      return {
+        extensionPath: join(workspace, "relay-extension"),
+        extensionEnvironment: {},
+        pluginConfig: {
+          version: 1,
+          components: [{ kind: "observability", enabled: true, config: { version: 4, atof: { enabled: true, sinks } } }],
+        },
+        stop: async () => undefined,
+      };
+    },
+  };
+}
+
+test("a native-only runtime warns that Fabric's invocation stream doesn't reach the terminal TUI", { skip }, async () => {
+  const workspace = await realpath(await mkdtemp(join(tmpdir(), "fabric-pi-native-only-stream-")));
+  const collector = { type: "stream", url: "http://127.0.0.1:4319/atof", transport: "ndjson", name: "nemo-fabric-stream" };
+  const own = { type: "stream", url: "https://example.test/events", name: "team-events" };
+  const start = async (sinks) => {
+    const relay = relayWithAtofSinks(workspace, sinks);
+    const input = startInput(workspace, "http://127.0.0.1:9/v1", { sdk: { enabled: false }, interfaces: { terminal: {} } });
+    input.runtimeContext.telemetry = { relay_enabled: true };
+    return capturingStderr(async () => {
+      const session = await withTerminalInterface(new PiSdkSessionFactory(relay), new PiNativeOnlySessionFactory(relay)).create(input);
+      await session.stop();
+    });
+  };
+  try {
+    // streaming=True adds the collector's sink, which only invoke_stream() reads.
+    const warned = await start([collector, own]);
+    const lines = warned.stderr.split("\n").filter((line) => line.includes("nemo-fabric-stream"));
+    assert.equal(lines.length, 1, warned.stderr);
+    assert.match(lines[0], /sdk\.enabled is false/);
+    // A sink of the caller's own still receives the terminal TUI's Relay events: no warning.
+    const quiet = await start([own]);
+    assert.doesNotMatch(quiet.stderr, /warning/i);
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
+});

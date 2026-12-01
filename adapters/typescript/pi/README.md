@@ -395,6 +395,13 @@ the NeMo Fabric SDK. Invocation returns a failed `RunResult` with
 is enabled. With NeMo Relay telemetry enabled, the runtime still runs its Relay
 gateway, for terminal TUI turns.
 
+The same config works on both paths: the terminal TUI reads everything else
+from the agent directory and the launcher. A configured setting that only the
+SDK honors doesn't fail startup; the adapter writes a `Pi warning:` line to
+stderr for each one instead. Today that is only the Relay ATOF sink
+`nemo-fabric-stream` that `start_runtime(..., streaming=True)` adds: it streams
+SDK invocations, and terminal TUI turns aren't invocations.
+
 ### Open the Terminal TUI
 
 With `harness.settings.interfaces.terminal` present and `enabled` not `false`,

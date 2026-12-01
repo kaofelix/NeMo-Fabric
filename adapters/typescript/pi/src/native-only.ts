@@ -4,11 +4,15 @@
 // A runtime with sdk.enabled false. It writes the runtime's Pi configuration for
 // the native interfaces and runs no embedded session, so it never takes a
 // prompt. With Relay enabled it still runs the gateway for the interfaces' turns.
+// Configured settings that only the SDK path honors have no effect here, so
+// startup logs a warning for each one it finds, rather than refusing the
+// config: switching between the SDK and the terminal TUI needs no config change.
 
 import type { AdapterCheckResult, CheckLevel, CheckSource } from "nemo-fabric-adapter-contract";
 import { LifecycleError, unobservedHealth, type AdapterStartInput } from "nemo-fabric-adapters-common";
 
 import { preparePiConfiguration, type PiModelRuntime, type PiNativeConfiguration } from "./native-configuration.js";
+import { atofStreamSinkNames } from "./relay-config.js";
 import { PiRelayFactory, type PiRelayControllerFactory, type PiRelayRuntime } from "./relay.js";
 import type { PiPromptOutcome, PiSessionFactory, PiSessionHandle } from "./runtime.js";
 
@@ -50,6 +54,26 @@ class PiNativeOnlyHandle implements PiSessionHandle {
   }
 }
 
+/** The Relay ATOF sink that the Python SDK adds for `start_runtime(..., streaming=True)`. */
+const FABRIC_STREAM_SINK = "nemo-fabric-stream";
+
+/**
+ * Configured settings that only the embedded SDK session honors, each as the warning a
+ * native-only runtime logs. Everything else in FabricConfig reaches the terminal TUI
+ * through the agent directory and the launcher.
+ */
+export function sdkOnlySettings(relay: PiRelayRuntime | undefined): string[] {
+  const warnings: string[] = [];
+  if (relay?.pluginConfig !== undefined && atofStreamSinkNames(relay.pluginConfig).includes(FABRIC_STREAM_SINK)) {
+    // The collector correlates records with invocations; terminal TUI turns aren't invocations.
+    warnings.push(
+      `the Relay ATOF sink ${FABRIC_STREAM_SINK} (start_runtime(..., streaming=True)) only streams SDK invocations, ` +
+      "and sdk.enabled is false, so it has no effect on the terminal TUI",
+    );
+  }
+  return warnings;
+}
+
 export class PiNativeOnlySessionFactory implements PiSessionFactory {
   private readonly relayFactory: PiRelayControllerFactory;
 
@@ -60,6 +84,9 @@ export class PiNativeOnlySessionFactory implements PiSessionFactory {
   async create(input: AdapterStartInput): Promise<PiSessionHandle> {
     const { configuration, modelRuntime, model } = await preparePiConfiguration(input);
     const relay = await this.relayFactory.start(input, { api: model.api, baseUrl: model.baseUrl });
+    for (const warning of sdkOnlySettings(relay)) {
+      process.stderr.write(`Pi warning: ${warning}\n`);
+    }
     return new PiNativeOnlyHandle(configuration, modelRuntime, { id: model.id, provider: model.provider }, relay);
   }
 }

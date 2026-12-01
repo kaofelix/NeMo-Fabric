@@ -434,7 +434,10 @@ Set `harness.settings.sdk.enabled` to `false`, with the terminal interface
 enabled, for a native-only runtime. It still writes the agent directory and the
 launcher, and your application can still start, check, and stop it, but it runs
 no embedded session: invocation returns a failed `RunResult` with
-`pi_sdk_disabled`.
+`pi_sdk_disabled`. The same config works on both paths. A setting that only
+the SDK honors logs a `Pi warning:` line at startup instead of failing it;
+today that is only the Relay ATOF sink that `start_runtime(..., streaming=True)`
+adds, which streams SDK invocations.
 
 With NeMo Relay telemetry enabled, the launcher loads the Relay Pi extension on
 the runtime's Relay gateway, with or without the SDK, so Relay captures each
