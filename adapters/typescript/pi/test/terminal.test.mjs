@@ -270,7 +270,7 @@ test("the launcher opens Pi on the runtime's model, key variable and system prom
   let session;
   try {
     session = await sessionFactory().create(startInput(workspace, url, { interfaces: { terminal: {} } }));
-    // The attachment descriptor is owner-only and versioned, with Pi's own launcher mode.
+    // The attachment file is owner-only and versioned, with Pi's own launcher mode.
     assert.equal((await stat(descriptor)).mode & 0o777, 0o600);
     assert.deepEqual(JSON.parse(await readFile(descriptor, "utf8")), {
       version: 1,
@@ -361,7 +361,100 @@ test("stopping the runtime closes an open terminal UI before the session stops",
   }
 });
 
-test("a native-only runtime writes Pi's files and the launcher but runs no SDK session", { skip, timeout: 60_000 }, async () => {
+/**
+ * A registered terminal UI that doesn't close itself when tui.json goes away, leading its own
+ * process group as `openshell sandbox exec --tty` would start it, with a tool's child process in it.
+ */
+async function fakeTerminal(clients, { ignoreSigterm }) {
+  const source = `
+    import { spawn } from "node:child_process";
+    import { mkdirSync, writeFileSync } from "node:fs";
+    import { join } from "node:path";
+    const [clients, ignore] = process.argv.slice(1);
+    process.on("SIGTERM", () => { if (ignore !== "ignore") process.exit(143); });
+    const tool = spawn("sleep", ["60"], { stdio: "ignore" });
+    mkdirSync(clients, { recursive: true });
+    const beat = () => writeFileSync(join(clients, String(process.pid)), "");
+    beat();
+    setInterval(beat, 200);
+    console.log(tool.pid);
+  `;
+  const child = spawn(process.execPath, ["--input-type=module", "-e", source, clients, ignoreSigterm ? "ignore" : "exit"], {
+    detached: true,
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  const tool = await new Promise((resolve) => child.stdout.setEncoding("utf8").once("data", (line) => resolve(Number(line.trim()))));
+  const exited = new Promise((resolve) => child.once("exit", (code, signal) => resolve({ code, signal })));
+  return { child, tool, exited };
+}
+
+function running(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+test("stop sends SIGTERM to open terminal UIs at once", { skip, timeout: 60_000 }, async () => {
+  const workspace = await realpath(await mkdtemp(join(tmpdir(), "fabric-pi-terminal-sigterm-")));
+  const { server, url } = await modelServer();
+  const clients = join(workspace, "artifacts", ".fabric", "pi", "runtimes", "rt-terminal", "interfaces", "tui.clients");
+  let session;
+  let terminal;
+  try {
+    session = await sessionFactory().create(startInput(workspace, url, { interfaces: { terminal: {} } }));
+    terminal = await fakeTerminal(clients, { ignoreSigterm: false });
+
+    const started = Date.now();
+    await session.stop();
+    session = undefined;
+    assert.deepEqual(await terminal.exited, { code: 143, signal: null });
+    assert.ok(Date.now() - started < 2_000, `stop took ${Date.now() - started} ms before signalling the terminal UI`);
+  } finally {
+    if (terminal !== undefined) {
+      for (const pid of [-terminal.child.pid, terminal.tool]) try { process.kill(pid, "SIGKILL"); } catch {}
+    }
+    await session?.stop();
+    server.closeAllConnections();
+    server.close();
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("stop kills an open terminal UI's process group five seconds after SIGTERM", { skip, timeout: 60_000 }, async () => {
+  const workspace = await realpath(await mkdtemp(join(tmpdir(), "fabric-pi-terminal-sigkill-")));
+  const { server, url } = await modelServer();
+  const clients = join(workspace, "artifacts", ".fabric", "pi", "runtimes", "rt-terminal", "interfaces", "tui.clients");
+  let session;
+  let terminal;
+  try {
+    session = await sessionFactory().create(startInput(workspace, url, { interfaces: { terminal: {} } }));
+    terminal = await fakeTerminal(clients, { ignoreSigterm: true });
+    assert.ok(running(terminal.tool));
+
+    const started = Date.now();
+    await session.stop();
+    session = undefined;
+    const elapsed = Date.now() - started;
+    assert.deepEqual(await terminal.exited, { code: null, signal: "SIGKILL" });
+    assert.ok(elapsed >= 4_500 && elapsed < 7_000, `stop took ${elapsed} ms`);
+    const deadline = Date.now() + 1_000;
+    while (running(terminal.tool) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(running(terminal.tool), false, "the terminal UI's tool process outlived stop");
+  } finally {
+    if (terminal !== undefined) {
+      for (const pid of [-terminal.child.pid, terminal.tool]) try { process.kill(pid, "SIGKILL"); } catch {}
+    }
+    await session?.stop();
+    server.closeAllConnections();
+    server.close();
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("a native-only runtime writes Pi's files and the launcher but runs no SDK session",{ skip, timeout: 60_000 }, async () => {
   const workspace = await realpath(await mkdtemp(join(tmpdir(), "fabric-pi-native-only-")));
   const home = await realpath(await mkdtemp(join(tmpdir(), "fabric-pi-native-only-home-")));
   const { server, requests, url } = await modelServer();

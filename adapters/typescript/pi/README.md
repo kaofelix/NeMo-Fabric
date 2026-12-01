@@ -328,7 +328,7 @@ Unlike the Hermes adapter's terminal TUI, Pi's has no backend service to attach
 to: each terminal TUI is its own Pi process, so the interface takes no port.
 
 **Experimental terminal interface:** The `interfaces.terminal` configuration,
-the launcher, and the `interfaces/tui.json` descriptor and
+the launcher, the `interfaces/tui.json` attachment file, and the
 `interfaces/tui.clients` registrations may change as NeMo Fabric adopts the
 [launcher contract in #579](https://github.com/NVIDIA/NeMo-Fabric/issues/579).
 Compatibility across releases is not guaranteed for these surfaces.
@@ -382,14 +382,18 @@ On a `noexec` mount, run it as `sh <launcher path>`.
   launch starts a new conversation; to continue a saved one, pass Pi's
   `--session <path|id>` or `--resume` to the launcher, or use `/resume`.
 - After the session starts, the adapter publishes an owner-only attachment
-  descriptor, `interfaces/tui.json`. Like the Hermes adapter's, it carries
+  file, `interfaces/tui.json`. Like the Hermes adapter's, it carries
   `version`, `mode`, and `workspace`. Pi's has no backend port or token, so its
   `mode` is `launcher`, and it adds `launcher`, `agent_dir`, and `session_dir`
-  in place of Hermes's `port` and `token_file`. The launcher refuses to start without it, and `stop` removes it
-  first. Each open terminal UI registers itself under `interfaces/tui.clients`,
-  notices the missing descriptor within a second, and closes; `stop` waits up
-  to 5 seconds, then signals any that remain. If the adapter host is killed,
-  the descriptor can remain until the sandbox is replaced.
+  in place of Hermes's `port` and `token_file`. The launcher refuses to start
+  without it.
+- Each open terminal UI registers its process ID under `interfaces/tui.clients`
+  with a heartbeat. `stop` stops them as the Hermes adapter stops its
+  interfaces: it removes `tui.json`, sends SIGTERM to each terminal UI's process
+  group, waits up to 5 seconds, then sends SIGKILL. OpenShell denies
+  process-group signals, so in a sandbox only the terminal UI's own process is
+  signalled, and processes its tools started can outlive the runtime. If the
+  adapter host is killed, `tui.json` can remain until the sandbox is replaced.
 - The agent runs as the same user and can modify the launcher.
 - Pi's terminal UI asks no approvals; tools run as configured.
 - Pi runs offline: it doesn't download `fd` or `ripgrep`. Install them in the

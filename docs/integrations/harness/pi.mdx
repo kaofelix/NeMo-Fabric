@@ -382,7 +382,7 @@ runtime's configuration in a separate conversation. Each terminal TUI is its own
 Pi process, so unlike the Hermes terminal TUI, it takes no port.
 
 **Experimental terminal interface:** The `interfaces.terminal` configuration,
-the launcher, and the `interfaces/tui.json` descriptor and
+the launcher, the `interfaces/tui.json` attachment file, and the
 `interfaces/tui.clients` registrations may change as NeMo Fabric adopts the
 [launcher contract in #579](https://github.com/NVIDIA/NeMo-Fabric/issues/579).
 Compatibility across releases is not guaranteed for these surfaces.
@@ -395,11 +395,14 @@ key set under the configured `api_key_env` name and any proxy or certificate
 variables the model endpoint needs; the launcher doesn't pass on the runtime
 environment's variables. Each launch starts a new conversation; pass Pi's
 `--session <path|id>` or `--resume` to continue a saved one. Once the runtime is ready, it
-publishes an owner-only `interfaces/tui.json` attachment descriptor. It shares
-`version`, `mode`, and `workspace` with the Hermes adapter's descriptor; its
+publishes an owner-only `interfaces/tui.json` attachment file. It shares
+`version`, `mode`, and `workspace` with the Hermes adapter's `tui.json`; its
 `launcher` mode names the launcher and Pi's agent and session directories
 instead of a backend port and token. The launcher refuses to start without it,
-and stopping the runtime removes it and closes open terminal TUIs.
+and stopping the runtime removes it, sends SIGTERM to each open terminal TUI's
+process group, and sends SIGKILL to any still running 5 seconds later. In an
+OpenShell sandbox, which denies process-group signals, only the terminal TUI's
+own process is signalled.
 
 Set `harness.settings.sdk.enabled` to `false`, with the terminal interface
 enabled, for a native-only runtime. It still writes the agent directory and the

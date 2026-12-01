@@ -28,10 +28,8 @@ import { sdkEnabled, terminalEnabled } from "./settings.js";
 
 export { terminalEnabled };
 
-/** How long `stop` waits for open terminal UIs to shut down after the descriptor is removed. */
-const TERMINAL_SHUTDOWN_GRACE_MS = 5_000;
-/** How long after SIGTERM `stop` waits before sending SIGKILL to a remaining terminal UI. */
-const TERMINAL_KILL_GRACE_MS = 1_000;
+/** How long `stop` waits after SIGTERM before it sends SIGKILL to open terminal UIs, as the Hermes adapter does. */
+const TERMINAL_STOP_GRACE_MS = 5_000;
 /** A registration whose heartbeat is older than this belongs to a terminal UI that no longer runs. */
 const TERMINAL_HEARTBEAT_STALE_MS = 3_000;
 const TERMINAL_HEARTBEAT_MS = 500;
@@ -210,7 +208,7 @@ async function writePrivate(path: string, contents: string, mode = 0o600): Promi
 }
 
 /**
- * The attachment descriptor, `interfaces/tui.json`: owner-only, published once the runtime
+ * The attachment file, `interfaces/tui.json`: owner-only, published once the runtime
  * is ready, removed first at stop. It shares `version`, `mode`, and `workspace` with the
  * Hermes adapter's descriptor. Pi's terminal UI has no backend to attach to, so `mode` is
  * `launcher`, and the launcher and Pi's directories take the place of a port and token.
@@ -308,24 +306,24 @@ export class PiTerminal {
   }
 
   /**
-   * Close the interface before the runtime stops: remove the descriptor so the
-   * launcher refuses new terminal UIs and open ones close themselves, then
-   * signal any that are still running after the grace period.
+   * Close the interface before the runtime stops, as the Hermes adapter stops its
+   * interfaces: remove the descriptor so the launcher refuses new terminal UIs,
+   * send SIGTERM to each open terminal UI's process group, and send SIGKILL to
+   * those still running after the grace period.
    */
   async withdraw(): Promise<void> {
     if (this.withdrawn) return;
     await rm(this.descriptorPath, { force: true });
     this.withdrawn = true;
-    const deadline = Date.now() + TERMINAL_SHUTDOWN_GRACE_MS;
-    let remaining = await this.liveTerminals();
-    while (remaining.length > 0 && Date.now() < deadline) {
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      remaining = await this.liveTerminals();
-    }
-    if (remaining.length > 0) {
-      signal(remaining, "SIGTERM");
-      await new Promise((resolve) => setTimeout(resolve, TERMINAL_KILL_GRACE_MS));
-      signal(await this.liveTerminals(), "SIGKILL");
+    const terminals = await this.liveTerminals();
+    if (terminals.length > 0) {
+      signal(terminals, "SIGTERM");
+      const deadline = Date.now() + TERMINAL_STOP_GRACE_MS;
+      while (Date.now() < deadline && terminals.some(alive)) {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      // The group too: processes the terminal UI's tools started can outlive it.
+      signal(terminals, "SIGKILL");
     }
     await rm(this.clients, { recursive: true, force: true });
   }
@@ -366,12 +364,24 @@ function alive(pid: number): boolean {
   }
 }
 
+/**
+ * Signal each terminal UI's process group, or only the process when that fails:
+ * OpenShell denies group signals (EPERM), and a terminal UI that doesn't lead its
+ * own group has none under its PID (ESRCH).
+ */
 function signal(pids: readonly number[], name: NodeJS.Signals): void {
   for (const pid of pids) {
+    // Once the terminal UI has exited, its PID may belong to another process.
+    const fallback = alive(pid);
     try {
-      process.kill(pid, name);
+      process.kill(-pid, name);
     } catch {
-      // It exited between the check and the signal.
+      if (!fallback) continue;
+      try {
+        process.kill(pid, name);
+      } catch {
+        // It has exited.
+      }
     }
   }
 }
