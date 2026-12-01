@@ -379,9 +379,19 @@ loads them from there. The directory stays after the runtime stops.
 With `runtime.keep_state`, the Pi directory is the agent's state folder,
 `<artifact root>/.fabric/state/nvidia.fabric.pi/<agent name>`, so runtimes of
 the agent share `pi-agent`, `pi-sessions`, and `interfaces`. Terminal TUI
-conversations survive a new runtime, and the SDK session's conversation is
-written beside them, so `--continue` or `/resume` in a later runtime's terminal
-TUI finds both. Each runtime still starts a new SDK conversation. The adapter
+conversations survive a new runtime, and the SDK session writes its
+conversation to the same session store. The SDK session and terminal TUIs
+still use separate conversations by default: each runtime starts a new SDK
+conversation, and each terminal TUI launch starts a new one. A terminal TUI can
+open an SDK conversation, or an earlier runtime's, explicitly with `--resume`,
+`/resume`, or `--session <path|id>`.
+
+`--continue` opens the most recent conversation in `pi-sessions`, which can be
+the conversation a running SDK session, or another terminal TUI, is still
+writing. Pi doesn't lock conversation files, so two writers on one conversation
+interleave their entries; use `--resume` or `/resume` to pick a conversation.
+
+The adapter
 rewrites Pi's configuration files from `FabricConfig` at each start, so
 settings changed from Pi don't survive; credentials that Pi saved itself in
 `pi-agent/auth.json` do. Startup removes the `interfaces/tui.json` attachment
@@ -392,7 +402,7 @@ first stops that runtime's terminal TUIs as stopping a runtime does.
 
 Pi offers two execution paths: the **SDK**, which runs NeMo Fabric invocations
 in the embedded session, and the **terminal TUI**, Pi's own terminal UI on the
-runtime's configuration in a separate conversation. Each terminal TUI is its own
+runtime's configuration, in its own conversation by default. Each terminal TUI is its own
 Pi process, so unlike the Hermes terminal TUI, it takes no port.
 
 **Experimental terminal interface:** The `interfaces.terminal` configuration,

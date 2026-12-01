@@ -324,12 +324,19 @@ instead of `<artifact root>/.fabric/pi/runtimes/<runtime-id>`, so every runtime
 of the agent uses the same `pi-agent`, `pi-sessions`, and `interfaces`
 directories, as the Hermes adapter uses the state folder as its Hermes home:
 
-- **Conversations are kept.** Terminal TUI conversations in `pi-sessions`
-  survive a new runtime of the agent, so `--continue`, `--resume`, or `/resume`
-  in a later runtime's terminal UI finds them. The SDK session's conversation
-  is also written to `pi-sessions`, so a later terminal UI can continue it.
-  Each runtime still starts a new SDK conversation; NeMo Fabric doesn't reopen
-  an earlier one.
+- **Conversations are kept, in one session store.** Terminal TUI
+  conversations in `pi-sessions` survive a new runtime of the agent, and the
+  SDK session writes its conversation there too. The SDK session and terminal
+  TUIs still use separate conversations by default: each runtime starts a new
+  SDK conversation, and each terminal TUI launch starts a new one. Because they
+  share one session store, a terminal TUI can open an SDK conversation, or an
+  earlier runtime's, explicitly with `--resume`, `/resume`, or
+  `--session <path|id>`.
+- **`--continue` opens the most recent conversation in `pi-sessions`.** That
+  can be the conversation a running SDK session, or another terminal TUI, is
+  still writing. Pi doesn't lock conversation files, so two writers on one
+  conversation interleave their entries. To choose a conversation, use
+  `--resume` or `/resume`.
 - **Configuration is not.** Each start rewrites `settings.json` and
   `models.json` from FabricConfig, and writes or removes `SYSTEM.md` and
   `mcp.json` to match it, so changes made from Pi, such as `/settings`, don't
@@ -359,7 +366,7 @@ The adapter offers two execution paths:
 - **SDK:** NeMo Fabric invocations run in the embedded Pi session and return
   normalized results.
 - **Terminal TUI:** a person runs Pi's own terminal UI on the runtime's
-  configuration, in a separate conversation.
+  configuration, in its own conversation by default.
 
 Unlike the Hermes adapter's terminal TUI, Pi's has no backend service to attach
 to: each terminal TUI is its own Pi process, so the interface takes no port.
@@ -413,13 +420,15 @@ On a `noexec` mount, run it as `sh <launcher path>`.
   extensions, skills, prompt templates, themes, and context files such as
   `AGENTS.md`. It passes the configured extensions, skills, and tool policy as
   flags, and loads Fabric module tools through a generated extension.
-- The terminal UI opens a **separate conversation**, stored under
-  `<runtime directory>/pi-sessions`. The runtime's own conversation is in
-  memory, so the terminal UI can't open it and doesn't see invocations. With
-  `runtime.keep_state` it is written to `pi-sessions` instead, and a terminal
-  UI of a later runtime can continue it. Each launch starts a new conversation;
-  to continue a saved one, pass Pi's `--continue`, `--session <path|id>` or
-  `--resume` to the launcher, or use `/resume`.
+- By default, the terminal UI and the SDK session use **separate
+  conversations**. Each launch starts a new conversation, stored under
+  `<runtime directory>/pi-sessions`; to continue a saved one, pass Pi's
+  `--continue`, `--session <path|id>` or `--resume` to the launcher, or use
+  `/resume`. Without `runtime.keep_state`, the SDK session's conversation stays
+  in memory, outside that store. With it, the SDK session and terminal UIs
+  share `pi-sessions`, so a terminal UI can open an SDK conversation
+  explicitly, and `--continue` can open one that the SDK session is still
+  writing (see [Keep State Across Runtimes](#keep-state-across-runtimes)).
 - After the session starts, the adapter publishes an owner-only attachment
   file, `interfaces/tui.json`. Like the Hermes adapter's, it carries
   `version`, `mode`, and `workspace`. Pi's has no backend port or token, so its
