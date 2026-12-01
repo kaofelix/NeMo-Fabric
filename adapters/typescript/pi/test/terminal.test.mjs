@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { access, mkdtemp, readdir, readFile, realpath, rm, stat } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -276,6 +276,7 @@ test("the launcher opens Pi on the runtime's model, key variable and system prom
       version: 1,
       mode: "launcher",
       launcher: "terminal",
+      runtime_id: "rt-terminal",
       workspace,
       agent_dir: join(directory, "pi-agent"),
       session_dir: join(directory, "pi-sessions"),
@@ -524,5 +525,126 @@ test("a native-only runtime with Relay runs the gateway, and the launcher loads 
   } finally {
     await session?.stop();
     await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+/** A start of the agent's runtime `runtimeId` with `runtime.keep_state`: core passes the agent's state folder. */
+function keptInput(workspace, baseUrl, settings, runtimeId, stateDir) {
+  const input = startInput(workspace, baseUrl, settings);
+  input.runtimeContext.runtime_id = runtimeId;
+  input.runtimeContext.state_dir = stateDir;
+  return input;
+}
+
+function userTexts(request) {
+  return request.body.messages
+    .filter((message) => message.role === "user")
+    .map((message) => typeof message.content === "string" ? message.content : JSON.stringify(message.content));
+}
+
+test("with keep_state, a terminal conversation from one runtime continues in the next", { skip, timeout: 90_000 }, async () => {
+  const workspace = await realpath(await mkdtemp(join(tmpdir(), "fabric-pi-kept-")));
+  const home = await realpath(await mkdtemp(join(tmpdir(), "fabric-pi-kept-home-")));
+  const { server, requests, url } = await modelServer();
+  const state = join(workspace, "artifacts", ".fabric", "state", "nvidia.fabric.pi", "terminal-test");
+  const launcher = join(state, "interfaces", "terminal");
+  let session;
+  try {
+    session = await sessionFactory().create(keptInput(workspace, url, { interfaces: { terminal: {} } }, "rt-one", state));
+    // The whole Pi directory is the state folder, where NemoClaw looks for a kept agent's interfaces.
+    assert.deepEqual(JSON.parse(await readFile(join(state, "interfaces", "tui.json"), "utf8")), {
+      version: 1,
+      mode: "launcher",
+      launcher: "terminal",
+      runtime_id: "rt-one",
+      workspace,
+      agent_dir: join(state, "pi-agent"),
+      session_dir: join(state, "pi-sessions"),
+    });
+    const first = await launch(launcher, home, ["--print", "remember the word heron"]).exited;
+    assert.equal(first.code, 0, first.stderr);
+    await session.stop();
+    session = undefined;
+    assert.equal(await exists(join(workspace, "artifacts", ".fabric", "pi", "runtimes")), false);
+
+    session = await sessionFactory().create(keptInput(workspace, url, { interfaces: { terminal: {} } }, "rt-two", state));
+    const second = await launch(launcher, home, ["--continue", "--print", "which word?"]).exited;
+    assert.equal(second.code, 0, second.stderr);
+    assert.equal(requests.length, 2);
+    // The second runtime's terminal UI resumed the first runtime's conversation.
+    const texts = userTexts(requests[1]);
+    assert.ok(texts.some((text) => text.includes("remember the word heron")), JSON.stringify(texts));
+    assert.ok(texts.some((text) => text.includes("which word?")), JSON.stringify(texts));
+  } finally {
+    await session?.stop();
+    server.closeAllConnections();
+    server.close();
+    await rm(workspace, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test("with keep_state, a start replaces what an earlier runtime left but keeps Pi's credentials", { skip, timeout: 60_000 }, async () => {
+  const workspace = await realpath(await mkdtemp(join(tmpdir(), "fabric-pi-kept-clean-")));
+  const { server, url } = await modelServer();
+  const state = join(workspace, "artifacts", ".fabric", "state", "nvidia.fabric.pi", "terminal-test");
+  let session;
+  try {
+    session = await sessionFactory().create(keptInput(workspace, url, { interfaces: { terminal: {} } }, "rt-one", state));
+    // The runtime ends without stop, as when its host is killed; Pi saved a login of its own.
+    session = undefined;
+    await writeFile(join(state, "pi-agent", "auth.json"), "{\"other\":{\"type\":\"api_key\",\"key\":\"saved\"}}\n", { mode: 0o600 });
+    await mkdir(join(state, "interfaces", "tui.clients"), { recursive: true });
+    await writeFile(join(state, "interfaces", "tui.clients", "999999"), "");
+
+    // The next runtime has no system prompt and no terminal interface.
+    const input = keptInput(workspace, url, undefined, "rt-two", state);
+    delete input.config.instructions;
+    session = await sessionFactory().create(input);
+    for (const stale of ["tui.json", "tui.clients", "terminal", "fabric-terminal.ts"]) {
+      assert.equal(await exists(join(state, "interfaces", stale)), false, stale);
+    }
+    // Pi's configuration comes from this runtime's FabricConfig alone.
+    assert.equal(await exists(join(state, "pi-agent", "SYSTEM.md")), false);
+    assert.equal(session.configuration.systemPrompt, undefined);
+    // Credentials Pi saved itself survive.
+    assert.match(await readFile(join(state, "pi-agent", "auth.json"), "utf8"), /saved/);
+  } finally {
+    await session?.stop();
+    server.closeAllConnections();
+    server.close();
+    await rm(workspace, { recursive: true, force: true });
+  }
+});
+
+test("with keep_state, the next start closes a terminal UI left open by a killed runtime", { skip, timeout: 60_000 }, async () => {
+  const workspace = await realpath(await mkdtemp(join(tmpdir(), "fabric-pi-kept-stale-")));
+  const home = await realpath(await mkdtemp(join(tmpdir(), "fabric-pi-kept-stale-home-")));
+  const { server, url } = await modelServer();
+  const state = join(workspace, "artifacts", ".fabric", "state", "nvidia.fabric.pi", "terminal-test");
+  const registry = join(state, "interfaces", "tui.clients");
+  let session;
+  let terminal;
+  try {
+    await sessionFactory().create(keptInput(workspace, url, { interfaces: { terminal: {} } }, "rt-one", state));
+    // rt-one's host is gone without stop; its terminal UI keeps running.
+    terminal = launch(join(state, "interfaces", "terminal"), home, ["--mode", "rpc"], { stdin: "pipe" });
+    const deadline = Date.now() + 20_000;
+    while (!(await exists(registry)) || (await readdir(registry)).length === 0) {
+      assert.ok(Date.now() < deadline, "the terminal UI never registered");
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+
+    session = await sessionFactory().create(keptInput(workspace, url, { interfaces: { terminal: {} } }, "rt-two", state));
+    // The new runtime started only after the old terminal UI stopped writing to the state folder.
+    assert.notEqual(terminal.child.exitCode ?? terminal.child.signalCode, null, "rt-one's terminal UI still runs");
+    assert.equal(JSON.parse(await readFile(join(state, "interfaces", "tui.json"), "utf8")).runtime_id, "rt-two");
+  } finally {
+    terminal?.child.kill("SIGKILL");
+    await session?.stop();
+    server.closeAllConnections();
+    server.close();
+    await rm(workspace, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
   }
 });

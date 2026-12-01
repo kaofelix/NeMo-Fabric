@@ -313,7 +313,42 @@ directory, or `<base_dir>/artifacts`.
 The files hold no secrets: the session keeps the model key in memory, and
 `models.json` only names its environment variable. Pi may add its own cache
 files, such as `models-store.json`. The directory, readable only by its owner,
-stays after the runtime stops; a new runtime writes its own.
+stays after the runtime stops; a new runtime writes its own, unless the agent
+keeps its state.
+
+## Keep State Across Runtimes
+
+The adapter accepts `runtime.keep_state`. With it, the Pi directory is the
+agent's state folder, `<artifact root>/.fabric/state/nvidia.fabric.pi/<agent name>`,
+instead of `<artifact root>/.fabric/pi/runtimes/<runtime-id>`, so every runtime
+of the agent uses the same `pi-agent`, `pi-sessions`, and `interfaces`
+directories, as the Hermes adapter uses the state folder as its Hermes home:
+
+- **Conversations are kept.** Terminal TUI conversations in `pi-sessions`
+  survive a new runtime of the agent, so `--continue`, `--resume`, or `/resume`
+  in a later runtime's terminal UI finds them. The SDK session's conversation
+  stays in memory, and each runtime starts a new one.
+- **Configuration is not.** Each start rewrites `settings.json` and
+  `models.json` from FabricConfig, and writes or removes `SYSTEM.md` and
+  `mcp.json` to match it, so changes made from Pi, such as `/settings`, don't
+  survive a new runtime.
+- **Credentials Pi saved itself are kept.** `pi-agent/auth.json`, written by
+  `/login` or a key saved in the terminal UI, survives, as do Pi's own cache
+  files.
+- **Interfaces belong to the running runtime.** A runtime that ended without
+  `stop`, for example because its host was killed, can leave its
+  `interfaces/tui.json` attachment file and open terminal UIs behind. The next
+  start stops them as `stop` would: it removes `tui.json`, sends SIGTERM to
+  each registered terminal UI's process group, sends SIGKILL after 5 seconds,
+  and removes the launcher and its generated extensions before it writes its
+  own. A removal failure stops startup with
+  `pi_interface_cleanup_failed`.
+
+NeMo Fabric lets only one runtime of the agent use the folder at a time. A
+terminal UI runs outside the adapter host's process tree, so it doesn't hold
+the folder's lock: if the host is killed, its open terminal UIs keep writing to
+`pi-sessions` until they close or the agent's next runtime starts and closes
+them.
 
 ## Terminal TUI
 
@@ -378,22 +413,24 @@ On a `noexec` mount, run it as `sh <launcher path>`.
   flags, and loads Fabric module tools through a generated extension.
 - The terminal UI opens a **separate conversation**, stored under
   `<runtime directory>/pi-sessions`. The runtime's own conversation is in
-  memory, so the terminal UI can't open it and doesn't see invocations. Each
-  launch starts a new conversation; to continue a saved one, pass Pi's
-  `--session <path|id>` or `--resume` to the launcher, or use `/resume`.
+  memory, so the terminal UI can't open it and doesn't see invocations. Each launch starts a new conversation;
+  to continue a saved one, pass Pi's `--continue`, `--session <path|id>` or
+  `--resume` to the launcher, or use `/resume`.
 - After the session starts, the adapter publishes an owner-only attachment
   file, `interfaces/tui.json`. Like the Hermes adapter's, it carries
   `version`, `mode`, and `workspace`. Pi's has no backend port or token, so its
-  `mode` is `launcher`, and it adds `launcher`, `agent_dir`, and `session_dir`
-  in place of Hermes's `port` and `token_file`. The launcher refuses to start
-  without it.
+  `mode` is `launcher`, and it adds `launcher`, `runtime_id`, `agent_dir`, and
+  `session_dir` in place of Hermes's `port` and `token_file`. The launcher
+  refuses to start without it.
 - Each open terminal UI registers its process ID under `interfaces/tui.clients`
-  with a heartbeat. `stop` stops them as the Hermes adapter stops its
+  with a heartbeat, and closes itself within a second when `tui.json` is gone or
+  names another runtime. `stop` stops them as the Hermes adapter stops its
   interfaces: it removes `tui.json`, sends SIGTERM to each terminal UI's process
   group, waits up to 5 seconds, then sends SIGKILL. OpenShell denies
   process-group signals, so in a sandbox only the terminal UI's own process is
   signalled, and processes its tools started can outlive the runtime. If the
-  adapter host is killed, `tui.json` can remain until the sandbox is replaced.
+  adapter host is killed, `tui.json` can remain until the sandbox is replaced
+  or, with `runtime.keep_state`, until the agent's next runtime starts.
 - The agent runs as the same user and can modify the launcher.
 - Pi's terminal UI asks no approvals; tools run as configured.
 - Pi runs offline: it doesn't download `fd` or `ripgrep`. Install them in the
@@ -411,11 +448,12 @@ On a `noexec` mount, run it as `sh <launcher path>`.
   Pi creates an empty `pi-agent/auth.json` when the terminal UI starts. Signing
   in with `/login`, or saving a key from the terminal UI, writes that credential
   there, readable only by its owner, and the agent directory stays after the
-  runtime stops. Supply keys through the environment instead.
+  runtime stops; with `runtime.keep_state`, later runtimes of the agent use it.
+  Supply keys through the environment instead.
 - Changes made from the terminal UI, such as `/settings` or a model switch saved
   as the default, write to the shared agent directory. The runtime's session
   loaded the files at start and doesn't see them, and a new runtime writes its
-  own directory from FabricConfig.
+  own directory from FabricConfig, or rewrites the kept one.
 - Terminal UI turns produce no NeMo Fabric run results or usage. With NeMo
   Relay telemetry enabled, Relay captures them as described below, but they
   aren't in any invocation's `relay_artifacts`.

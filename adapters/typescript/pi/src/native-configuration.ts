@@ -15,7 +15,7 @@ import { createJiti } from "jiti/static";
 import type { AgentConfig, AgentModelConfig, AgentToolDefinition, JsonObject } from "nemo-fabric-adapter-contract";
 import { LifecycleError, type AdapterStartInput } from "nemo-fabric-adapters-common";
 
-import { agentDirectory, runtimeDirectory, writeAgentDirectory } from "./agent-directory.js";
+import { agentDirectory, keepsState, runtimeDirectory, sessionDirectory, writeAgentDirectory } from "./agent-directory.js";
 
 export interface PiNativeCustomTool {
   name: string;
@@ -27,6 +27,13 @@ export interface PiNativeCustomTool {
 export interface PiNativeConfiguration {
   /** The runtime's Pi agent directory, holding this configuration as Pi's own files. */
   agentDir: string;
+  /** Pi's session directory beside the agent directory, where conversations are kept on disk. */
+  sessionDir: string;
+  /**
+   * Whether the agent directory and the session directory are the agent's state folder
+   * (runtime.keep_state), shared by every runtime of the agent.
+   */
+  keepState: boolean;
   workspace: string;
   provider: string;
   /** The provider-scope endpoint the session registered, if any. */
@@ -795,6 +802,8 @@ export async function preparePiConfiguration(input: AdapterStartInput): Promise<
   );
   const configuration: PiNativeConfiguration = {
     agentDir: agentDirectory(runtimeDirectory(input)),
+    sessionDir: sessionDirectory(runtimeDirectory(input)),
+    keepState: keepsState(input),
     workspace,
     provider: selected.provider,
     ...(providerBaseUrl === undefined ? {} : { baseUrl: providerBaseUrl }),

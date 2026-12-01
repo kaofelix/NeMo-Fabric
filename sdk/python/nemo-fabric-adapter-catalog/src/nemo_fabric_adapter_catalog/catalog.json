@@ -3449,7 +3449,8 @@
             "tools.blocked",
             "skills",
             "mcp",
-            "mcp.tool_filters"
+            "mcp.tool_filters",
+            "runtime.keep_state"
           ],
           "system_instruction_modes": [
             "replace"
@@ -3719,7 +3720,7 @@
               "properties": {
                 "terminal": {
                   "additionalProperties": false,
-                  "description": "Experimental: Pi's terminal TUI, which runs in its own process and needs no port: the launcher <artifact root>/.fabric/pi/runtimes/<runtime-id>/interfaces/terminal opens it on the runtime's agent directory in a separate conversation. Writes interfaces/terminal and, once the runtime is ready, interfaces/tui.json. The configuration, the launcher, interfaces/tui.json and interfaces/tui.clients may change as the #579 launcher contract is adopted; compatibility is not guaranteed for these surfaces.",
+                  "description": "Experimental: Pi's terminal TUI, which runs in its own process and needs no port: the launcher interfaces/terminal in the runtime's Pi directory (<artifact root>/.fabric/pi/runtimes/<runtime-id>, or the agent's state folder with runtime.keep_state) opens it on the runtime's agent directory in a separate conversation. Writes interfaces/terminal and, once the runtime is ready, interfaces/tui.json. The configuration, the launcher, interfaces/tui.json and interfaces/tui.clients may change as the #579 launcher contract is adopted; compatibility is not guaranteed for these surfaces.",
                   "properties": {
                     "enabled": {
                       "default": true,
@@ -3791,7 +3792,7 @@
         "name": "nemo-fabric-adapters-pi",
         "version": "0.8.0"
       },
-      "sha256": "107e19595acad1b2e9d56a2198cb15c050f3828a9883870cec76989d0eaa8647",
+      "sha256": "01e72ccce63d1a920f4649d1728159aa46c973714e3f21858b800aaa7e72d7f6",
       "source": "adapters/typescript/pi/pi.fabric-adapter.json"
     },
     "nvidia.fabric.qwen": {
