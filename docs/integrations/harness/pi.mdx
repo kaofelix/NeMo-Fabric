@@ -379,9 +379,9 @@ loads them from there. The directory stays after the runtime stops.
 With `runtime.keep_state`, the Pi directory is the agent's state folder,
 `<artifact root>/.fabric/state/nvidia.fabric.pi/<agent name>`, so runtimes of
 the agent share `pi-agent`, `pi-sessions`, and `interfaces`. Terminal TUI
-conversations survive a new runtime, so `--continue` or `/resume` in a later
-runtime's terminal TUI finds them. The SDK session's conversation stays in
-memory, and each runtime starts a new one. The adapter
+conversations survive a new runtime, and the SDK session's conversation is
+written beside them, so `--continue` or `/resume` in a later runtime's terminal
+TUI finds both. Each runtime still starts a new SDK conversation. The adapter
 rewrites Pi's configuration files from `FabricConfig` at each start, so
 settings changed from Pi don't survive; credentials that Pi saved itself in
 `pi-agent/auth.json` do. Startup removes the `interfaces/tui.json` attachment

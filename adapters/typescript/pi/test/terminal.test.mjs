@@ -648,3 +648,28 @@ test("with keep_state, the next start closes a terminal UI left open by a killed
     await rm(home, { recursive: true, force: true });
   }
 });
+
+test("with keep_state, the SDK session's conversation is kept where the terminal UI finds it", { skip, timeout: 60_000 }, async () => {
+  const workspace = await realpath(await mkdtemp(join(tmpdir(), "fabric-pi-kept-sdk-")));
+  const home = await realpath(await mkdtemp(join(tmpdir(), "fabric-pi-kept-sdk-home-")));
+  const { server, requests, url } = await modelServer();
+  const state = join(workspace, "artifacts", ".fabric", "state", "nvidia.fabric.pi", "terminal-test");
+  let session;
+  try {
+    session = await sessionFactory().create(keptInput(workspace, url, { interfaces: { terminal: {} } }, "rt-one", state));
+    assert.equal((await session.prompt("invoked through the SDK")).text, "terminal-answer");
+    await session.stop();
+    session = undefined;
+
+    session = await sessionFactory().create(keptInput(workspace, url, { interfaces: { terminal: {} } }, "rt-two", state));
+    const run = await launch(join(state, "interfaces", "terminal"), home, ["--continue", "--print", "and now?"]).exited;
+    assert.equal(run.code, 0, run.stderr);
+    assert.ok(userTexts(requests.at(-1)).some((text) => text.includes("invoked through the SDK")));
+  } finally {
+    await session?.stop();
+    server.closeAllConnections();
+    server.close();
+    await rm(workspace, { recursive: true, force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});

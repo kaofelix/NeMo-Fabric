@@ -327,7 +327,9 @@ directories, as the Hermes adapter uses the state folder as its Hermes home:
 - **Conversations are kept.** Terminal TUI conversations in `pi-sessions`
   survive a new runtime of the agent, so `--continue`, `--resume`, or `/resume`
   in a later runtime's terminal UI finds them. The SDK session's conversation
-  stays in memory, and each runtime starts a new one.
+  is also written to `pi-sessions`, so a later terminal UI can continue it.
+  Each runtime still starts a new SDK conversation; NeMo Fabric doesn't reopen
+  an earlier one.
 - **Configuration is not.** Each start rewrites `settings.json` and
   `models.json` from FabricConfig, and writes or removes `SYSTEM.md` and
   `mcp.json` to match it, so changes made from Pi, such as `/settings`, don't
@@ -413,7 +415,9 @@ On a `noexec` mount, run it as `sh <launcher path>`.
   flags, and loads Fabric module tools through a generated extension.
 - The terminal UI opens a **separate conversation**, stored under
   `<runtime directory>/pi-sessions`. The runtime's own conversation is in
-  memory, so the terminal UI can't open it and doesn't see invocations. Each launch starts a new conversation;
+  memory, so the terminal UI can't open it and doesn't see invocations. With
+  `runtime.keep_state` it is written to `pi-sessions` instead, and a terminal
+  UI of a later runtime can continue it. Each launch starts a new conversation;
   to continue a saved one, pass Pi's `--continue`, `--session <path|id>` or
   `--resume` to the launcher, or use `/resume`.
 - After the session starts, the adapter publishes an owner-only attachment

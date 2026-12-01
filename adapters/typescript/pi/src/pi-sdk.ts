@@ -34,6 +34,7 @@ import {
   type PiNativeConfiguration,
   type PiSdkModules,
 } from "./native-configuration.js";
+import { privateDirectory } from "./agent-directory.js";
 import { invocationUsage } from "./usage.js";
 import type { PiPromptOutcome, PiSessionFactory, PiSessionHandle } from "./runtime.js";
 import { sdkEnabled } from "./settings.js";
@@ -518,7 +519,11 @@ export class PiSdkSessionFactory implements PiSessionFactory {
         model,
         modelRuntime,
         resourceLoader,
-        sessionManager: pi.SessionManager.inMemory(workspace),
+        // With runtime.keep_state the conversation is kept beside the terminal UI's, so a
+        // later runtime's terminal UI can resume it; otherwise it lives only in memory.
+        sessionManager: configuration.keepState
+          ? pi.SessionManager.create(workspace, await privateDirectory(configuration.sessionDir))
+          : pi.SessionManager.inMemory(workspace),
         settingsManager: settings,
         customTools,
         tools: enabled === null ? undefined : enabled,
